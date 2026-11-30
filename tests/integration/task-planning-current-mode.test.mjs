@@ -11,6 +11,7 @@ import {constrainedRequest} from '../../desktop/platform/codex-isolation.mjs';
 import {MCP_CONTEXT_KEYS} from '../../agent/tools/provider-scope.mjs';
 import {TerminalMcp,workerToolBridge} from '../../agent/tools/terminal-mcp.mjs';
 import {createConversationDraftTool} from '../../backend/main/workspace/workflow-draft-tool.mjs';
+import {createWorkflowDraft} from '../../backend/main/workspace/routes.mjs';
 import {dshToolAllowed} from '../../agent/providers/dsh-policy.mjs';
 
 const clone=value=>structuredClone(value);
@@ -120,6 +121,47 @@ test('the managed desktop MCP saves a real workflow in the original project conv
  assert.match(restored,/Current roadmap/);
  assert.match(restored,/Saved plan|Trajectory/);
  assert.equal(f.records.bound('codex','thread').id,task.id);
+});
+
+test('managed conversation can save and edit a HotPP draft inheriting its own indexed workspace',async()=>{
+ const f=fixture({managed:true}),provider='codex',threadId='thread',projectId='draft-project';
+ f.records.remember({provider,threadId,projectId});
+ await f.send(false);
+ const {catalog,worker,workflowContext}=f.runtime;
+ const workspace={id:projectId,root:'/fixture/workspace',workerBinding:worker.identity};
+ catalog.put('workspace-index',projectId,workspace);
+ const task=createWorkflowDraft({records:f.records,catalog,worker,workflowContext},
+  {provider,threadId,projectId,planningMode:true,workflowVersion:2,request:human});
+ assert.deepEqual(task.workspace,workspace);
+ assert.equal(task.authoring,undefined);
+ await f.send(true,{studioTaskId:task.id});
+ const scope={...workflowContext.current(),sessionId:'hosted-session',checkCurrent:()=>true};
+ const conversationDraft=createConversationDraftTool({records:f.records,assertScope:workflowContext.assertScope});
+ const bridge=workerToolBridge({connection:()=>null,conversationDraft});
+ const args={task_id:task.id,name:'HotPP training',parameters:{engine:'hotpp.train',files:['/fixture/fit.xyz'],training:{Train:{maxEpoch:20}}},
+  steps:[{id:'train',title:'Training',fields:[{key:'training.Train.maxEpoch',label:'Epochs',type:'integer',required:true}]}],missing_fields:[]};
+ assert.deepEqual((await bridge.list(scope))?.tools.map(tool=>tool.name),['present_task']);
+ await assert.rejects(bridge.call('present_task',{...args,task_id:'another-task'},scope),/belong to this conversation/);
+ assert.match((await bridge.call('present_task',args,scope)).content[0].text,/"parameter_revision":1/);
+ const saved=f.records.read(task.id);
+ assert.equal(saved.steps[0].fields[0].key,'training.Train.maxEpoch');
+ assert.deepEqual(saved.workspace,workspace);
+ assert.equal(saved.execution,undefined);
+ assert.equal(f.records.edit({id:task.id,changes:{'training.Train.maxEpoch':7}}).parameters.training.Train.maxEpoch,7);
+ f.restore();
+ assert.equal(f.records.read(task.id).parameters.training.Train.maxEpoch,7);
+ assert.deepEqual(f.workerCalls,[]);
+});
+
+test('a workspace reference cannot make worker-owned or unrelated drafts desktop editable',()=>{
+ const task={id:'task',workflowVersion:2,projectId:'project',workspace:{id:'project'}};
+ const scope={sessionId:'session',provider:'codex',threadId:'thread',taskId:task.id};
+ for(const other of [{workspace:{id:'another-project'}},{authoring:{projectId:'project'}},{inputBinding:{}},{customCv:{}},{composition:{}}]){
+  const fresh={...task,...other};
+  const draft=createConversationDraftTool({records:{bound:()=>fresh},assertScope:()=>fresh});
+  assert.equal(draft.list(scope),null);
+  assert.throws(()=>draft.call({task_id:task.id},scope),/belong to this conversation/);
+ }
 });
 
 test('restored native history receives the current checkbox state on every subsequent send',async()=>{

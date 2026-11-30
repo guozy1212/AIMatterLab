@@ -15,10 +15,11 @@ export const conversationDraftTool = {
   annotations:{readOnlyHint:false, destructiveHint:false},
 };
 
-// Drafts with an authoring binding still go through that worker and its
-// private input/definition policy. A new managed draft is desktop-owned.
+// task.create can inherit the current project's workspace before worker authoring
+// starts. Its editable steps and parameters still belong to the desktop draft.
 export function isConversationDraft(task) {
-  return task?.workflowVersion === 2 && !task.authoring && !task.workspace && !task.inputBinding && !task.customCv && !task.composition;
+  return task?.workflowVersion === 2 && !task.authoring && !task.inputBinding && !task.customCv && !task.composition
+    && (!task.workspace || (!!task.projectId && task.workspace.id === task.projectId));
 }
 
 export function createConversationDraftTool({records, assertScope}) {
