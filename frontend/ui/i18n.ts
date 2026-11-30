@@ -1,4 +1,5 @@
 const english:Record<string,string> = {
+ '工作区已关联。草稿含原项目授权目录外的文件，请在准备作业前核对并按需导入。':'Workspace attached. The draft references files outside the previous project’s authorized directories. Review and import them as needed before preparing the job.',
  '科学环境':'Scientific environment',
  '可执行文件':'Executables',
  '代码仓库':'Repositories',
